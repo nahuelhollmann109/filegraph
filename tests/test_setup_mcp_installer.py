@@ -246,3 +246,66 @@ def test_malformed_config_is_reported_and_left_untouched(tmp_path):
 
     assert result.returncode != 0
     assert config.read_bytes() == original
+
+
+def test_jsonc_comments_stop_install_and_never_touch_the_config(tmp_path):
+    """OpenCode configs are JSONC, but jq reads strict JSON only (issue #3).
+
+    A commented config must stop the registration with an actionable message
+    and leave the user's file byte-identical: stripping the comments ourselves
+    would corrupt any value holding "//" (a URL, for instance).
+    """
+    config = tmp_path / "opencode.jsonc"
+    config.write_text(
+        '{\n  // my note\n  "mcp": {}\n}\n',
+        encoding="utf-8",
+    )
+    original = config.read_bytes()
+
+    result = install(config)
+
+    assert result.returncode != 0
+    assert config.read_bytes() == original
+    # Nothing was written next to the config: no backup, no leftover temp file.
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["opencode.jsonc"]
+    assert "not valid JSON" in result.stderr
+    assert "JSONC comments" in result.stderr
+    assert "remove" in result.stderr
+    # No raw jq parse error leaks through to the user.
+    assert "parse error" not in result.stderr
+    assert "jq: error" not in result.stderr
+
+
+def test_jsonc_comments_stop_uninstall_and_never_touch_the_config(tmp_path):
+    config = tmp_path / "opencode.jsonc"
+    config.write_text(
+        '{\n  // my note\n  "mcp": {}\n}\n',
+        encoding="utf-8",
+    )
+    original = config.read_bytes()
+
+    result = run(config, "uninstall")
+
+    assert result.returncode != 0
+    assert config.read_bytes() == original
+    assert "JSONC comments" in result.stderr
+    assert "parse error" not in result.stderr
+
+
+def test_status_reports_jsonc_comments_and_exits_cleanly(tmp_path):
+    """status only reads: it reports the unusable config and does not fail."""
+    config = tmp_path / "opencode.jsonc"
+    config.write_text(
+        '{\n  // my note\n  "mcp": {}\n}\n',
+        encoding="utf-8",
+    )
+    original = config.read_bytes()
+
+    result = run(config, "status")
+
+    assert result.returncode == 0, result.stderr
+    assert config.read_bytes() == original
+    assert "JSONC comments" in result.stderr
+    assert "could not be determined" in result.stderr
+    assert "NOT registered" in result.stderr
+    assert "parse error" not in result.stderr
